@@ -38,6 +38,14 @@ export interface CampusBounds {
   maxHeight: number;
 }
 
+export interface ChunkSpec {
+  prefix: string;
+  count: number;
+  chunkSize: number;
+  ext?: string;
+  pad?: number;
+}
+
 export interface ZoneMeta {
   id: ZoneId;
   name: string;
@@ -47,6 +55,7 @@ export interface ZoneMeta {
   tris: number;
   landmarkCount: number;
   bounds: CampusBounds;
+  chunks?: ChunkSpec;
   /** [x, y, z, yaw] in Three.js +Y up coordinates */
   spawn: [number, number, number, number];
   /** [x, y, z] focus point for camera and shadow frustum */
@@ -77,10 +86,13 @@ export interface CampusManifest {
     exportedAt: string;
   };
   skyHdr?: string | null;
+  skyHdrChunks?: ChunkSpec;
+  skyHdrBytes?: number;
   terrain: {
     glb: string;
     bytes: number;
     tris: number;
+    chunks?: ChunkSpec;
   };
   bounds: CampusBounds;
   zones: ZoneMeta[];

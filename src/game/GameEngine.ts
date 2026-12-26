@@ -19,12 +19,14 @@ import { AircraftController, type FlightInput } from './AircraftController';
 import { AudioEngine } from './AudioEngine';
 import { BombManager } from './BombManager';
 import { BuildingManager } from './BuildingManager';
+import { fetchChunkedBinary } from './chunkLoader';
 import { EffectsManager } from './EffectsManager';
 import { createAsphaltTexture, createGrassTexture, createWaterNormalTexture } from './proceduralTextures';
 import type {
   CameraMode,
   CampusBounds,
   CampusManifest,
+  ChunkSpec,
   FloatingScoreItem,
   GameMode,
   GameStatus,
@@ -470,7 +472,11 @@ export class GameEngine {
       if (!resp.ok) throw new Error(`Manifest HTTP ${resp.status}`);
       const manifest = (await resp.json()) as CampusManifest;
       if (this.disposed) return;
-      void this.loadDaySky(manifest.skyHdr ?? 'sky_qishan.hdr');
+      void this.loadDaySky(
+        manifest.skyHdr ?? 'sky_qishan.hdr',
+        manifest.skyHdrChunks,
+        manifest.skyHdrBytes,
+      );
       this.manifest = manifest;
       this.zones = manifest.zones;
       this.allTrees = manifest.trees;
@@ -486,13 +492,15 @@ export class GameEngine {
       });
 
       const terrainPromise = this.loadGlbWithProgress(
-        `${baseUrl}models/${manifest.terrain.glb}`,
+        manifest.terrain.glb,
         (r) => {
           this.callbacks.onLoadingProgress({
             percent: Math.round(22 + r * 35),
             stage: '正在加载校园地形与水系...',
           });
         },
+        manifest.terrain.bytes,
+        manifest.terrain.chunks,
       );
 
       const zonePromise = this.ensureZoneLoaded(defaultZone.id, (r) => {
@@ -713,12 +721,11 @@ export class GameEngine {
     const meta = this.zones.find((z) => z.id === zoneId);
     if (!meta) return Promise.reject(new Error('未知区域'));
 
-    const url = `${import.meta.env.BASE_URL}models/${meta.glb}`;
-    const p = this.loadGlbWithProgress(url, (r) => {
+    const p = this.loadGlbWithProgress(meta.glb, (r) => {
       this.zoneProgressMap.set(zoneId, r * 0.7);
       onProgress?.(r);
       this.updateZoneLoadProgress();
-    }, meta.bytes).then(({ scene: root }) => this.enqueueWarmup(async () => {
+    }, meta.bytes, meta.chunks).then(({ scene: root }) => this.enqueueWarmup(async () => {
       if (this.disposed) {
         this.disposeDetachedRoot(root);
         return;
@@ -752,11 +759,23 @@ export class GameEngine {
     return p;
   }
 
-  private loadGlbWithProgress(
-    url: string,
+  private async loadGlbWithProgress(
+    glbName: string,
     onProgress: (ratio: number) => void,
     fallbackBytes?: number,
+    chunks?: ChunkSpec,
   ): Promise<{ scene: THREE.Group }> {
+    const baseUrl = import.meta.env.BASE_URL;
+    if (chunks && chunks.count > 0) {
+      const buffer = await fetchChunkedBinary(
+        baseUrl,
+        chunks,
+        fallbackBytes ?? chunks.count * chunks.chunkSize,
+        onProgress,
+      );
+      return this.gltfLoader.parseAsync(buffer, `${baseUrl}models/`);
+    }
+    const url = `${baseUrl}models/${glbName}`;
     return new Promise((resolve, reject) => {
       this.gltfLoader.load(
         url,
@@ -1068,9 +1087,35 @@ export class GameEngine {
     this.renderer.render(this.scene, this.camera);
   }
 
-  private async loadDaySky(filename: string): Promise<void> {
+  private async loadDaySky(
+    filename: string,
+    chunks?: ChunkSpec,
+    totalBytes?: number,
+  ): Promise<void> {
     try {
-      const hdr = await new RGBELoader().loadAsync(`${import.meta.env.BASE_URL}models/${filename}`);
+      let hdr: THREE.DataTexture;
+      if (chunks && chunks.count > 0) {
+        const buf = await fetchChunkedBinary(
+          import.meta.env.BASE_URL,
+          chunks,
+          totalBytes ?? chunks.count * chunks.chunkSize,
+        );
+        const parsed = new RGBELoader().parse(buf);
+        hdr = new THREE.DataTexture(
+          parsed.data as unknown as Uint16Array,
+          parsed.width,
+          parsed.height,
+        );
+        hdr.type = parsed.type;
+        hdr.colorSpace = THREE.LinearSRGBColorSpace;
+        hdr.minFilter = THREE.LinearFilter;
+        hdr.magFilter = THREE.LinearFilter;
+        hdr.generateMipmaps = false;
+        hdr.flipY = true;
+        hdr.needsUpdate = true;
+      } else {
+        hdr = await new RGBELoader().loadAsync(`${import.meta.env.BASE_URL}models/${filename}`);
+      }
       if (this.disposed) {
         hdr.dispose();
         return;
