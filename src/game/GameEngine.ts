@@ -1708,7 +1708,11 @@ export class GameEngine {
         ) {
           this.pushKillFeed('当前区域地标已全部清空', 2500, 'clear');
           this.score += 2500;
-          if (this.mode === 'time-attack' && this.activeZone === 'all') {
+          if (this.score > this.highScore) {
+            this.highScore = this.score;
+            this.isNewRecord = true;
+          }
+          if (this.mode === 'time-attack') {
             this.finishGame();
           }
         }
